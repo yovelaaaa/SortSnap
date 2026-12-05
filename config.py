@@ -1,10 +1,10 @@
-# --- Dataset / split (B) ---
+# dataset n split
 DATA_ROOT = "data/Garbage classification/Garbage classification"
 RECYCLABLE = {"plastic", "metal", "glass"}   # everything else = general
 TUNING_FRAC = 0.3                            # 30% tuning, 70% test
 SEED = 42
 
-# --- Preprocess (B) ---
+# preprocess
 MAX_SIDE = 400            # longest side after resize
 BLUR_KSIZE = (5, 5)
 BLUR_SIGMA = 0
