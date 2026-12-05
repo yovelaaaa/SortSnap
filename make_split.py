@@ -1,4 +1,3 @@
-# make_split.py -- run ONCE (B). Then commit split.csv. Nobody re-runs it.
 import os, hashlib
 import pandas as pd
 from sklearn.model_selection import train_test_split

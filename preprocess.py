@@ -2,7 +2,7 @@ import cv2
 import config as cfg
 
 def resize_keep_aspect(img, max_side=cfg.MAX_SIDE):
-    """Scale so the longest side == max_side. Aspect ratio is preserved."""
+    # longest side = max_side, keep aspect ratio
     h, w = img.shape[:2]
     scale = max_side / max(h, w)
     interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
