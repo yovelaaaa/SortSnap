@@ -176,7 +176,7 @@ Result on the tuning split (`n = 757`, run `python3 tune_features.py` to regener
 **`shape_features` returns `None` when `contour` is `None` or invalid, and `classify(None)` safely returns `"general"`.**
 
 
-## 10. Robustness testing (P3)
+## 10. Robustness testing 
 
 Synthetic conditions (dim light, bright light, shadow, blur, noise, occlusion, rotation, plus the unchanged original) applied to 20 test-split images. Frozen pipeline, no tuning on these images.
 
