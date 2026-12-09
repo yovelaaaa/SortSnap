@@ -1,0 +1,17 @@
+method,condition,n,accuracy,macro_f1
+baseline,blur,20,0.4,0.4
+baseline,bright_light,20,0.35,0.3067
+baseline,dim_light,20,0.4,0.4
+baseline,noise,20,0.4,0.4
+baseline,occlusion,20,0.4,0.3939
+baseline,original,20,0.4,0.4
+baseline,rotation,20,0.25,0.2481
+baseline,shadow,20,0.7,0.7
+pipeline,blur,20,0.35,0.335
+pipeline,bright_light,20,0.45,0.4373
+pipeline,dim_light,20,0.6,0.6
+pipeline,noise,20,0.6,0.6
+pipeline,occlusion,20,0.55,0.5396
+pipeline,original,20,0.65,0.6491
+pipeline,rotation,20,0.6,0.596
+pipeline,shadow,20,0.6,0.6
