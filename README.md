@@ -97,18 +97,18 @@ resized_bgr, gray = preprocess(img)   # gray goes into the edge/contour step
 
 ## 6. Files
 
-| File | Purpose |
-| --- | --- |
-| `config.py` | All parameters (paths, label mapping, split settings, preprocess, edge/contour, and shape classification thresholds) |
-| `make_split.py` | Creates `split.csv`. Already run, do not re-run |
-| `split.csv` | Image list with class, binary label, and split |
-| `preprocess.py` | The `preprocess()` function |
-| `edges_contour.py` | Edge detection, item contour selection, mask, and outline overlay |
-| `features_classify.py` | Shape feature extraction (`shape_features`) and two-profile classification (`classify`, `classify_with_profile`) |
-| `tune_features.py` | Extracts tuning-split features, evaluates rules, and saves summary tables and plots |
-| `docs/report/features_notes.md` | Report notes on shape features, classification rules, and tuning findings |
-| `results/` | Generated tuning-split CSV tables (`results/tables/`) and feature distribution plots (`results/figures/`) |
-| `requirements.txt` | Python package dependencies (`pip install -r requirements.txt`) |
+| File                              | Purpose                                                                                                                |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `config.py`                     | All parameters (paths, label mapping, split settings, preprocess, edge/contour, and shape classification thresholds)   |
+| `make_split.py`                 | Creates `split.csv`. Already run, do not re-run                                                                      |
+| `split.csv`                     | Image list with class, binary label, and split                                                                         |
+| `preprocess.py`                 | The `preprocess()` function                                                                                          |
+| `edges_contour.py`              | Edge detection, item contour selection, mask, and outline overlay                                                      |
+| `features_classify.py`          | Shape feature extraction (`shape_features`) and two-profile classification (`classify`, `classify_with_profile`) |
+| `tune_features.py`              | Extracts tuning-split features, evaluates rules, and saves summary tables and plots                                    |
+| `docs/report/features_notes.md` | Report notes on shape features, classification rules, and tuning findings                                              |
+| `results/`                      | Generated tuning-split CSV tables (`results/tables/`) and feature distribution plots (`results/figures/`)          |
+| `requirements.txt`              | Python package dependencies (`pip install -r requirements.txt`)                                                      |
 
 ## 7. Known hard cases (for error analysis)
 
@@ -154,21 +154,34 @@ label = classify(feats)                           # "recyclable" or "general"
 label, profile = classify_with_profile(feats)     # profile: "bottle", "can", "general", or "no_contour"
 ```
 
-| Feature | Formula | Purpose |
-| --- | --- | --- |
-| `aspect_ratio` | `max(rw, rh) / min(rw, rh)` via `cv2.minAreaRect` | How long the item is (`>= 1.0`). Higher for tall bottles, closer to 1 for round or square items, and unaffected when an item is tilted. |
-| `solidity` | `area / convex_hull_area` | How smooth and full the outline is (`0` to `1`). Rigid bottles and cans stay close to 1, while crumpled or broken outlines score lower. |
-| `extent` | `area / (w * h)` via `cv2.boundingRect` | How much of its bounding rectangle the item fills (`0` to `1`). |
-| `circularity` | `4 * pi * area / perimeter^2` | How close the shape is to a circle (`0` to `1`). Round cans and lids score high, while long or jagged shapes score low. |
+| Feature          | Formula                                               | Purpose                                                                                                                                     |
+| ---------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `aspect_ratio` | `max(rw, rh) / min(rw, rh)` via `cv2.minAreaRect` | How long the item is (`>= 1.0`). Higher for tall bottles, closer to 1 for round or square items, and unaffected when an item is tilted.   |
+| `solidity`     | `area / convex_hull_area`                           | How smooth and full the outline is (`0` to `1`). Rigid bottles and cans stay close to 1, while crumpled or broken outlines score lower. |
+| `extent`       | `area / (w * h)` via `cv2.boundingRect`           | How much of its bounding rectangle the item fills (`0` to `1`).                                                                         |
+| `circularity`  | `4 * pi * area / perimeter^2`                       | How close the shape is to a circle (`0` to `1`). Round cans and lids score high, while long or jagged shapes score low.                 |
 
 Final values (tuned on the tuning split only, using two recyclable profiles to avoid the flat paper cluster in between):
+
 - Bottle profile: `BOTTLE_AR_MIN = 1.5`, `BOTTLE_AR_MAX = 6.0`, `BOTTLE_SOLIDITY_MIN = 0.40`, `BOTTLE_EXTENT_MIN = 0.20`, `BOTTLE_CIRCULARITY_MIN = 0.05`
 - Can profile: `CAN_AR_MIN = 1.0`, `CAN_AR_MAX = 1.6`, `CAN_SOLIDITY_MIN = 0.85`, `CAN_EXTENT_MIN = 0.60`, `CAN_CIRCULARITY_MIN = 0.65`
 - Fallback: `DEFAULT_LABEL = "general"`
 
 Result on the tuning split (`n = 757`, run `python3 tune_features.py` to regenerate):
+
 - Accuracy `0.6645`, Macro F1 `0.6640` (cardboard 80.2%, metal 69.1%, paper 66.3%, glass 63.3%, plastic 59.0%, trash 56.1%).
 - Outputs saved to `results/tables/tuning_features.csv`, `results/tables/tuning_feature_summary.csv`, `results/figures/` (3 plots)
 - Explanation about shape features, classification rules, and tuning findings in `docs/report/features_notes.md`.
 
 **`shape_features` returns `None` when `contour` is `None` or invalid, and `classify(None)` safely returns `"general"`.**
+
+
+## 10. Robustness testing (P3)
+
+Synthetic conditions (dim light, bright light, shadow, blur, noise, occlusion, rotation, plus the unchanged original) applied to 20 test-split images. Frozen pipeline, no tuning on these images.
+
+```bash
+python make_robustness.py        # creates robustness/ images
+python build_robustness_csv.py   # creates robustness.csv
+python run_robustness.py         # baseline vs pipeline, saves results/tables/robustness_*.csv
+```
