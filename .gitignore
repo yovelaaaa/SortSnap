@@ -1,6 +1,8 @@
 data/
 preview/
 robustness/
+error_analysis/
+contact_sheet.jpg
 __pycache__/
 .DS_Store
 .vscode/

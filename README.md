@@ -176,12 +176,61 @@ Result on the tuning split (`n = 757`, run `python3 tune_features.py` to regener
 **`shape_features` returns `None` when `contour` is `None` or invalid, and `classify(None)` safely returns `"general"`.**
 
 
-## 10. Robustness testing 
 
-Synthetic conditions (dim light, bright light, shadow, blur, noise, occlusion, rotation, plus the unchanged original) applied to 20 test-split images. Frozen pipeline, no tuning on these images.
+## 10. Robustness testing (P3)
+
+Synthetic conditions applied to 20 test-split images (10 recyclable, 10 general): original (unchanged reference), dim light, bright light, shadow, blur, noise, occlusion, rotation. The pipeline was frozen and nothing was tuned on these images. Crushed, dirty and reflective items were **not** tested (synthetic images only).
 
 ```bash
-python make_robustness.py        # creates robustness/ images
+python make_robustness.py        # creates robustness/ images (not committed)
 python build_robustness_csv.py   # creates robustness.csv
-python run_robustness.py         # baseline vs pipeline, saves results/tables/robustness_*.csv
+python run_robustness.py         # baseline vs pipeline -> results/tables/robustness_*.csv
 ```
+
+Macro F1 (n = 20 per condition, so differences are noisy):
+
+| Condition    | Baseline | Pipeline |
+| ------------ | -------- | -------- |
+| original     | 0.400    | 0.649    |
+| dim_light    | 0.400    | 0.600    |
+| noise        | 0.400    | 0.600    |
+| shadow       | 0.700    | 0.600    |
+| rotation     | 0.248    | 0.596    |
+| occlusion    | 0.394    | 0.540    |
+| bright_light | 0.307    | 0.437    |
+| blur         | 0.400    | 0.335    |
+
+## 11. Error analysis (P3)
+
+File: `export_failures.py`. It lists every misclassified image, re-runs the pipeline on it to get the contour and shape features, assigns an automatic cause from those numbers, and saves a three-panel preview (original, edges, outline).
+
+```bash
+python export_failures.py            # robustness failures (needs results/tables/robustness_predictions.csv)
+python export_failures.py test       # test-set failures (needs results/tables/predictions_test.csv)
+```
+
+Outputs: `error_analysis_robustness.csv`, `error_analysis_test.csv`, and previews in `error_analysis/` (not committed).
+`auto_cause` is computed from the feature values only, so it is a hint, not a visual check.
+
+|                                                      | Test set    | Robustness set |
+| ---------------------------------------------------- | ----------- | -------------- |
+| Failures                                             | 626 / 1,767 | 72 / 160       |
+| Recyclable labeled general (wasted)                  | 362         | 42             |
+| General labeled recyclable (contaminates)            | 264         | 30             |
+| Contour found, recyclable item rejected by the rules | 349         | 38             |
+| General item accepted as bottle                      | 204         | 25             |
+| General item accepted as can                         | 60          | 5              |
+| No contour found                                     | 13          | 4              |
+
+Main findings (test set):
+
+- **Glass: poor contours.** Rejected glass has a median solidity of 0.38 and circularity of 0.12, which suggests broken or partial outlines.
+- **Metal: good contours, strict rule.** Rejected metal has a median solidity of 0.81. In total 80 rejected items pass the can profile except circularity (0.29 to 0.65 against a threshold of 0.65).
+- **Paper, cardboard, trash accepted as recyclable.** The bottle profile mostly needs an aspect ratio of 1.5 to 6, and compact square shapes score about 0.79 circularity, above the can threshold.
+- A missing contour is rare (13 of 626).
+
+Notes:
+
+- The test split was used once for the final numbers. **No parameters were changed after seeing these failures.** They are reported as limitations.
+- Causes were checked visually on a small number of previews, not on all failures.
+- The 160 robustness images are 20 images repeated under 8 conditions, so those failures are not independent samples.
