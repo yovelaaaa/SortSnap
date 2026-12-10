@@ -1,0 +1,392 @@
+# import time
+
+# import cv2
+# import numpy as np
+# import streamlit as st
+# from PIL import Image
+
+# from pipeline import run_pipeline
+
+# st.set_page_config(page_title="SortSnap")
+# st.title("SortSnap")
+# st.caption("Take or upload a photo of ONE waste item and see where it should go.")
+
+# source = st.radio("Photo source", ["Upload", "Camera"], horizontal=True)
+# if source == "Upload":
+#     file = st.file_uploader("Upload a photo", type=["jpg", "jpeg", "png"])
+# else:
+#     file = st.camera_input("Take a photo")
+
+# if file is not None:
+#     image = Image.open(file).convert("RGB")
+#     bgr = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
+
+#     start = time.perf_counter()
+#     result = run_pipeline(bgr)
+#     elapsed = time.perf_counter() - start
+
+#     col1, col2 = st.columns(2)
+#     col1.image(image, caption="Your photo", use_container_width=True)
+#     col2.image(cv2.cvtColor(result["outline"], cv2.COLOR_BGR2RGB),
+#                caption="Detected outline", use_container_width=True)
+
+#     category, profile = result["category"], result["profile"]
+#     if category is None:
+#         st.error("No item found. Try a plain background and keep the item in the center.")
+#     elif category == "recyclable":
+#         shape = {"bottle": "bottle-like", "can": "can-like"}.get(profile, "")
+#         st.success(f"Recyclable ({shape} shape). Put it in the recycling bin.".replace("( ", "("))
+#     else:
+#         st.info("General waste. Put it in the general waste bin.")
+
+#     st.caption(f"Processed in {elapsed:.2f} seconds")
+#     if result["features"]:
+#         with st.expander("Shape features"):
+#             st.json({k: round(float(v), 3) for k, v in result["features"].items()})
+
+import json
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+import streamlit as st
+import streamlit.components.v1 as components
+from PIL import Image
+
+from pipeline import run_pipeline
+
+st.set_page_config(page_title="sortSnap", layout="wide")
+
+ASSETS_DIR = Path(__file__).parent / "assets"
+ASCII_RAMP = "=-+*X%8#W@"
+
+
+def image_to_ascii_motif(img_path: Path, cols: int = 28, y_scale: float = 0.50) -> dict | None:
+    """Convert an image into a bold, high-visibility ASCII grid (skipping white bg)."""
+    try:
+        img = Image.open(img_path).convert("RGB")
+    except Exception:
+        return None
+
+    w, h = img.size
+    if w == 0 or h == 0:
+        return None
+
+    rows = max(8, int((h / w) * cols * y_scale))
+    small = img.resize((cols, rows), Image.Resampling.BILINEAR)
+    arr = np.asarray(small, dtype=np.float32)
+
+    red_ch = arr[:, :, 0]
+    green_ch = arr[:, :, 1]
+    blue_ch = arr[:, :, 2]
+
+    luma = 0.299 * red_ch + 0.587 * green_ch + 0.114 * blue_ch
+    max_rgb = np.maximum(np.maximum(red_ch, green_ch), blue_ch)
+    min_rgb = np.minimum(np.minimum(red_ch, green_ch), blue_ch)
+    chroma = max_rgb - min_rgb
+
+    mean_rgb = (red_ch + green_ch + blue_ch) / 3.0
+    boosted = np.clip(mean_rgb[:, :, None] + (arr - mean_rgb[:, :, None]) * 1.55, 0, 255)
+
+    cells = []
+    for r in range(rows):
+        for c in range(cols):
+            lum = luma[r, c]
+            sat = chroma[r, c]
+
+            if lum > 235 and sat < 28:
+                continue
+            if lum > 248:
+                continue
+
+            darkness = (255.0 - lum) / 255.0
+            color_boost = sat / 255.0
+            score = min(1.0, darkness * 1.25 + color_boost * 0.45 + 0.15)
+            idx = min(len(ASCII_RAMP) - 1, max(1, int(score * (len(ASCII_RAMP) - 1))))
+            ch = ASCII_RAMP[idx]
+
+            br, bg, bb = boosted[r, c]
+            if lum > 160:
+                br, bg, bb = br * 0.68, bg * 0.68, bb * 0.68
+            else:
+                br, bg, bb = br * 0.88, bg * 0.88, bb * 0.88
+
+            cells.append([
+                c,
+                r,
+                ch,
+                f"rgb({int(br)},{int(bg)},{int(bb)})",
+            ])
+
+    if not cells:
+        return None
+
+    return {"cols": cols, "rows": rows, "cells": cells}
+
+
+@st.cache_data(show_spinner=False)
+def load_asset_motifs(assets_dir_str: str, _cache_version: int = 4) -> list[dict]:
+    folder = Path(assets_dir_str)
+    if not folder.exists():
+        return []
+
+    files = sorted(
+        p for p in folder.iterdir()
+        if p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+    )
+
+    # Wide-apart perimeter slots so motifs stay cleanly separated on their own
+    slots = [
+        (0.03, 0.04),
+        (0.79, 0.04),
+        (0.02, 0.38),
+        (0.81, 0.38),
+        (0.04, 0.72),
+        (0.25, 0.78),
+        (0.56, 0.78),
+        (0.79, 0.72),
+    ]
+
+    motifs = []
+    for i, path in enumerate(files):
+        motif = image_to_ascii_motif(path, cols=28, y_scale=0.50)
+        if not motif:
+            continue
+        ax, ay = slots[i % len(slots)]
+        # If there are more than 8 assets, keep extra ones on a slightly offset inner perimeter
+        if i >= len(slots):
+            extra_slots = [
+                (0.18, 0.03),
+                (0.62, 0.03),
+                (0.14, 0.76),
+                (0.66, 0.76),
+            ]
+            ax, ay = extra_slots[(i - len(slots)) % len(extra_slots)]
+        motif["ax"] = ax
+        motif["ay"] = ay
+        motifs.append(motif)
+
+    return motifs
+
+
+motifs_json = json.dumps(load_asset_motifs(str(ASSETS_DIR), _cache_version=4))
+
+FULL_BG_AND_LAYOUT_SCRIPT = f"""
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+  html, body {{ margin: 0; padding: 0; width: 0; height: 0; overflow: hidden; }}
+</style>
+</head>
+<body>
+<script>
+(function() {{
+  const parentWin = window.parent;
+  const parentDoc = parentWin.document;
+
+  const fontLinkId = "sortsnap-google-fonts";
+  if (!parentDoc.getElementById(fontLinkId)) {{
+    const link = parentDoc.createElement("link");
+    link.id = fontLinkId;
+    link.rel = "stylesheet";
+    link.href = "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap";
+    parentDoc.head.appendChild(link);
+  }}
+
+  const styleId = "sortsnap-ascii-theme";
+  let styleEl = parentDoc.getElementById(styleId);
+  if (!styleEl) {{
+    styleEl = parentDoc.createElement("style");
+    styleEl.id = styleId;
+    parentDoc.head.appendChild(styleEl);
+  }}
+
+  styleEl.textContent = `
+    .stApp, [data-testid="stAppViewContainer"], .main, [data-testid="stMain"] {{
+      background-color: #fbfbfa !important;
+      background-image:
+        linear-gradient(to right, rgba(20, 20, 20, 0.045) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(20, 20, 20, 0.045) 1px, transparent 1px) !important;
+      background-size: 16px 16px !important;
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+      color: #18181b !important;
+    }}
+
+    [data-testid="stAppViewContainer"] > .main,
+    [data-testid="stMain"] > div:first-child {{
+      min-height: 100vh !important;
+      display: flex !important;
+      flex-direction: column !important;
+      justify-content: center !important;
+      align-items: center !important;
+      padding: 28px 16px !important;
+    }}
+
+    header[data-testid="stHeader"] {{
+      background: transparent !important;
+    }}
+
+    #sortsnap-hero-heading {{
+      position: relative;
+      z-index: 3;
+      width: 100%;
+      text-align: center;
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 48px;
+      font-weight: 500;
+      letter-spacing: -0.035em;
+      color: #111111;
+      margin: 0 auto 18px auto;
+      line-height: 1.08;
+      pointer-events: none;
+    }}
+
+    .block-container {{
+      position: relative !important;
+      z-index: 2 !important;
+      width: min(640px, 92vw) !important;
+      max-width: 640px !important;
+      margin: 0 auto !important;
+      padding: 28px 34px 32px 34px !important;
+      background: rgba(255, 255, 255, 0.96) !important;
+      border: 1px solid rgba(24, 24, 27, 0.12) !important;
+      border-radius: 20px !important;
+      box-shadow: 0 14px 36px rgba(15, 23, 42, 0.07) !important;
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+    }}
+
+    .stMarkdown, .stText, p, label, span, div, button, input {{
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+      color: #18181b;
+    }}
+
+    code, pre, [data-testid="stCaptionContainer"] code {{
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace !important;
+    }}
+
+    [data-testid="stFileUploaderDropzone"] {{
+      background-color: #fafafa !important;
+      border: 1px dashed rgba(24, 24, 27, 0.22) !important;
+      border-radius: 14px !important;
+    }}
+
+    [data-testid="stFileUploaderDropzone"] button {{
+      background-color: #ffffff !important;
+      color: #18181b !important;
+      border: 1px solid rgba(24, 24, 27, 0.18) !important;
+      font-weight: 500 !important;
+    }}
+  `;
+
+  const blockContainer = parentDoc.querySelector(".block-container");
+  let titleEl = parentDoc.getElementById("sortsnap-hero-heading");
+  if (!titleEl) {{
+    titleEl = parentDoc.createElement("div");
+    titleEl.id = "sortsnap-hero-heading";
+    titleEl.textContent = "sortSnap";
+  }}
+  if (blockContainer && blockContainer.parentElement && titleEl.nextSibling !== blockContainer) {{
+    blockContainer.parentElement.insertBefore(titleEl, blockContainer);
+  }}
+
+  if (parentWin.__sortSnapAsciiRafId) {{
+    parentWin.cancelAnimationFrame(parentWin.__sortSnapAsciiRafId);
+  }}
+
+  const canvasId = "sortsnap-ascii-bg-canvas";
+  let canvas = parentDoc.getElementById(canvasId);
+  if (!canvas) {{
+    canvas = parentDoc.createElement("canvas");
+    canvas.id = canvasId;
+    parentDoc.body.appendChild(canvas);
+  }}
+
+  canvas.style.position = "fixed";
+  canvas.style.inset = "0";
+  canvas.style.width = "100vw";
+  canvas.style.height = "100vh";
+  canvas.style.zIndex = "1";
+  canvas.style.pointerEvents = "none";
+
+  const ctx = canvas.getContext("2d");
+  const motifs = {motifs_json};
+  const shimmerChars = "+*X%8#W@";
+
+  const cellW = 6.5;
+  const cellH = 10.5;
+
+  function resize() {{
+    const dpr = parentWin.devicePixelRatio || 1;
+    const w = parentWin.innerWidth || 1280;
+    const h = parentWin.innerHeight || 800;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }}
+  resize();
+  parentWin.addEventListener("resize", resize);
+
+  function draw(now) {{
+    const w = parentWin.innerWidth || 1280;
+    const h = parentWin.innerHeight || 800;
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.font = "600 10.5px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.textBaseline = "top";
+    ctx.globalAlpha = 0.96;
+
+    // Each motif gently floats inside its own dedicated slot without colliding
+    motifs.forEach((m, idx) => {{
+      const boxW = m.cols * cellW;
+      const boxH = m.rows * cellH;
+      const swayX = Math.cos(now * 0.0008 + idx * 1.4) * 10;
+      const swayY = Math.sin(now * 0.0010 + idx * 1.9) * 8;
+
+      const baseX = Math.min(w - boxW - 16, Math.max(16, m.ax * w + swayX));
+      const baseY = Math.min(h - boxH - 16, Math.max(16, m.ay * h + swayY));
+
+      for (let i = 0; i < m.cells.length; i++) {{
+        const [c, r, ch, color] = m.cells[i];
+        const shimmer = ((Math.floor(now / 260) + r * 3 + c * 5 + idx) % 19 === 0);
+        const glyph = shimmer ? shimmerChars[(r + c + Math.floor(now / 300)) % shimmerChars.length] : ch;
+
+        ctx.fillStyle = color;
+        ctx.fillText(glyph, baseX + c * cellW, baseY + r * cellH);
+      }}
+    }});
+
+    parentWin.__sortSnapAsciiRafId = parentWin.requestAnimationFrame(draw);
+  }}
+
+  parentWin.__sortSnapAsciiRafId = parentWin.requestAnimationFrame(draw);
+}})();
+</script>
+</body>
+</html>
+"""
+
+components.html(FULL_BG_AND_LAYOUT_SCRIPT, height=0)
+
+st.markdown(
+    "<p style='text-align:center; color:#71717a; font-weight:400; margin-bottom:20px;'>Start scanning — they'll find their place. Take or upload a photo of ONE waste item.</p>",
+    unsafe_allow_html=True,
+)
+
+source = st.radio("Photo source", ["Upload", "Camera"], horizontal=True)
+if source == "Upload":
+    file = st.file_uploader("Upload a photo", type=["jpg", "jpeg", "png"])
+else:
+    file = st.camera_input("Take a photo")
+
+if file is not None:
+    image = Image.open(file).convert("RGB")
+    bgr = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
+
+    start = time.perf_counter()
+    result = run_pipeline(bgr)
+    elapsed = time.perf_counter() - start
+
+    col1, col2 = st.columns(2)
+    col1.image(image, caption="Your photo", use_container_width=True)
